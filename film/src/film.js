@@ -179,11 +179,11 @@ const hemi = new THREE.HemisphereLight(new THREE.Color(0.20, 0.28, 0.45), new TH
 scene.add(hemi);
 const moon = new THREE.DirectionalLight(MOON_COL, 2.4);
 moon.castShadow = true;
-moon.shadow.mapSize.set(4096, 4096);
-moon.shadow.camera.left = -22; moon.shadow.camera.right = 22;
-moon.shadow.camera.top = 22; moon.shadow.camera.bottom = -22;
+moon.shadow.mapSize.set(2048, 2048);
+moon.shadow.camera.left = -16; moon.shadow.camera.right = 16;
+moon.shadow.camera.top = 16; moon.shadow.camera.bottom = -16;
 moon.shadow.camera.near = 1; moon.shadow.camera.far = 260;
-moon.shadow.bias = -0.0004; moon.shadow.normalBias = 0.03;
+moon.shadow.bias = -0.0004; moon.shadow.normalBias = 0.06;
 moon.shadow.radius = 3;
 scene.add(moon, moon.target);
 const fill = new THREE.DirectionalLight(new THREE.Color(0.45, 0.55, 0.8), 0.22); // skylight bounce from the camera side
@@ -208,7 +208,7 @@ function terrainHeight(x, z) {
   ground.receiveShadow = true; scene.add(ground);
 
   const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF * 2, 520, 1, 1),
-    new THREE.MeshStandardMaterial({ map: roadTex, bumpMap: roadBump, bumpScale: 0.6, roughness: 0.62, metalness: 0.0, color: 0xc8c8c8 }));
+    new THREE.MeshStandardMaterial({ map: roadTex, bumpMap: roadBump, bumpScale: 0.6, roughness: 0.72, metalness: 0.0, color: 0xc8c8c8 }));
   road.geometry.rotateX(-Math.PI / 2); road.position.set(0, 0.012, -150);
   roadTex.repeat.set(1, 520 / 24); roadBump.repeat.set(1, 520 / 24); roadBump.wrapS = roadBump.wrapT = THREE.RepeatWrapping;
   road.receiveShadow = true; scene.add(road);
@@ -274,14 +274,14 @@ function card(base, dir, n, len, wid, shade, outward) {
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
   return g;
 }
-function conifer() {
+function conifer(far = false) {
   const parts = [], up = new THREE.Vector3(0, 1, 0);
-  const whorls = 11, top = rr(11, 13.5);
+  const whorls = far ? 7 : 11, top = rr(11, 13.5);
   for (let k = 0; k < whorls; k++) {
     const f = k / whorls;
     const y = 1.6 + f * (top - 2.4);
     const r = 2.5 * Math.pow(1 - f, 1.05) * rr(0.85, 1.1) + 0.35;
-    const nb = k < 8 ? 6 : 5;
+    const nb = far ? 4 : (k < 8 ? 6 : 5);
     for (let m = 0; m < nb; m++) {
       const a = (m / nb) * Math.PI * 2 + k * 0.9 + rr(-0.3, 0.3);
       const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
@@ -291,9 +291,9 @@ function conifer() {
       const nB = new THREE.Vector3().crossVectors(dir, nA).normalize();
       const shade = 0.45 + 0.55 * f + rr(-0.08, 0.08);
       const base = new THREE.Vector3(0, y, 0).addScaledVector(out, 0.05);
-      const len = r * 1.08, wid = r * 0.95;
+      const len = r * (far ? 1.2 : 1.08), wid = r * (far ? 1.3 : 0.95);
       parts.push(card(base, dir, nA, len, wid, shade, out));
-      parts.push(card(base, dir, nB, len, wid * 0.75, shade * 0.9, out));
+      if (!far) parts.push(card(base, dir, nB, len, wid * 0.75, shade * 0.9, out));
     }
   }
   for (let m = 0; m < 2; m++) { // leader
@@ -306,7 +306,7 @@ function conifer() {
   trunk.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(trunk.attributes.position.count * 2).fill(0.5), 2));
   return mergeGeometries(parts.concat([trunk]).map(g => g.index ? g.toNonIndexed() : g));
 }
-const coniferGeos = [conifer(), conifer(), conifer()];
+const coniferGeos = [conifer(), conifer(), conifer(), conifer(true), conifer(true), conifer(true)];
 const birchGeo = (() => {
   const t = new THREE.CylinderGeometry(0.11, 0.16, 16, 10, 6);
   const p = t.attributes.position;
@@ -331,16 +331,17 @@ const bushMat = needleMat;
 {
   const CH = 30; // chunk length along z, so frustum culling works per chunk
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pos = new THREE.Vector3();
-  for (let z0 = 70; z0 > -330; z0 -= CH) {
-    const buckets = [[], [], []], birches = [], bushes = [];
+  for (let z0 = 60; z0 > -210; z0 -= CH) {
+    const buckets = [[], [], [], [], [], []], birches = [], bushes = [];
     for (const side of [-1, 1]) {
       // trees: dense, start right past the ditch
       const n = Math.floor(CH * 50 / 9);
       for (let i = 0; i < n; i++) {
         const xr = Math.pow(R(), 1.15);
-        const x = side * (6.6 + xr * 52 + rr(-0.4, 0.4));
+        const x = side * (6.6 + xr * 38 + rr(-0.4, 0.4));
         const z = z0 - R() * CH;
-        buckets[(R() * 3) | 0].push([x, z, rr(0.75, 1.75) * (1 + xr * 0.25)]);
+        if (x < 0 && z > 4) continue; // keep the camera side of the S1/S6 setups clear
+        buckets[(Math.abs(x) > 16 || z < -60 ? 3 : 0) + ((R() * 3) | 0)].push([x, z, rr(0.75, 1.75) * (1 + xr * 0.25)]);
       }
       for (let i = 0; i < 5; i++) birches.push([side * rr(6.2, 11), z0 - R() * CH, rr(0.8, 1.2)]);
       for (let i = 0; i < 70; i++) bushes.push([side * rr(5.2, 16), z0 - R() * CH, rr(0.5, 1.4)]);
@@ -404,9 +405,9 @@ car.position.copy(CAR_POS);
 car.rotation.y = Math.PI / 2; // local +x (front) -> world -z (down the road)
 scene.add(car);
 
-const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color('#a9c9d9'), metalness: 0.15, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.0 });
+const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color('#a9c9d9'), metalness: 0.15, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.28, envMapIntensity: 1.0 });
 const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, metalness: 1, roughness: 0.16, envMapIntensity: 1.6 });
-const glass = new THREE.MeshPhysicalMaterial({ color: 0x05070a, metalness: 0, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.2, side: THREE.DoubleSide });
+const glass = new THREE.MeshPhysicalMaterial({ color: 0x05070a, metalness: 0, roughness: 0.14, clearcoat: 0.6, clearcoatRoughness: 0.12, envMapIntensity: 1.6, side: THREE.DoubleSide });
 const rubber = new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.85 });
 const blackTrim = new THREE.MeshStandardMaterial({ color: 0x070808, roughness: 0.5 });
 
@@ -515,7 +516,7 @@ const REAR = { top: new THREE.Vector2(-0.86, 1.37), base: new THREE.Vector2(-1.6
   const mArm = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12), chrome); mArm.position.y = 0.06;
   const mHead = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 20), chrome); mHead.rotation.z = Math.PI / 2; mHead.position.y = 0.14;
   mirror.add(mArm, mHead); mirror.position.set(0.88, 0.95, -(BODY_D / 2 + BODY_BT + 0.03)); car.add(mirror);
-  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.004, 0.85), chrome); antenna.position.set(1.7, 1.33, 0.82); antenna.rotation.z = -0.12; car.add(antenna);
+  
 
   // wheels
   for (const x of [1.55, -1.55]) for (const z of [0.83, -0.83]) {
@@ -536,7 +537,7 @@ const REAR = { top: new THREE.Vector2(-0.86, 1.37), base: new THREE.Vector2(-1.6
     wiper.rotation.z = Math.atan2(ws.d.y, ws.d.x) + Math.PI / 2;
     wiper.name = 'wiper'; car.add(wiper);
   }
-  car.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  car.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = o.material !== glass; } });
   // the dark cabin: a box inside the greenhouse so glass reads as glass
 }
 
@@ -598,7 +599,7 @@ const paperMat = (map) => new THREE.MeshStandardMaterial({ map, roughness: 0.9, 
 const wiperNote = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.116), paperMat(noteTex));
 {
   const ws = car.userData.windshield;
-  const p = ws.a.clone().addScaledVector(ws.d, 0.135).addScaledVector(ws.n, ws.off + 0.004);
+  const p = ws.a.clone().addScaledVector(ws.d, 0.168).addScaledVector(ws.n, ws.off + 0.004);
   wiperNote.position.set(p.x, p.y, -0.42);
   // plane faces +z by default; turn it to face along the windshield normal
   const n3 = new THREE.Vector3(ws.n.x, ws.n.y, 0).normalize();
@@ -715,7 +716,7 @@ const fogShader = {
       if (isSky) d = 420.0;
       d = min(d, 420.0);
       float g = 0.5, ct = dot(rd, moonDir);
-      float phase = (1.0 - g*g) / pow(1.0 + g*g - 2.0*g*ct, 1.5) * 0.035;
+      float phase = (1.0 - g*g) / pow(1.0 + g*g - 2.0*g*ct, 1.5) * 0.022;
       vec3 Lfog = fogAmb + fogMoon * phase;
       float jit = fract(sin(dot(gl_FragCoord.xy + time*61.0, vec2(12.9898,78.233))) * 43758.5453);
       const int N = 12;
@@ -783,7 +784,7 @@ const finalShader = {
       float vig = smoothstep(1.05, 0.25, length(dir * vec2(1.25, 1.0)));
       col *= mix(0.55, 1.0, vig);
       float gr = h(vUv * resolution + fract(time * 13.37) * 400.0) - 0.5;
-      col += gr * (0.055 - 0.03 * l);
+      col += gr * (0.055 - 0.03 * clamp(l, 0.0, 1.0));
       col *= fade;
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }`,
@@ -832,7 +833,7 @@ const SHOTS = {
   // insert: the note under the wiper, upper-right third, slow push in
   S3: (u) => { const n = noteWorld(); return { pos: lerpV(n.clone().add(V(-0.42, 0.33, -0.78)), n.clone().add(V(-0.3, 0.25, -0.56)), ease(u)), subject: n, sx: 2 / 3, sy: 0.44, fov: 26, aperture: 9, focusOn: n, manYaw: 0.25, exposure: 1.45 }; },
   // over the shoulder: man on the left third, fog-swallowed road on the right third
-  S4: (u) => ({ pos: lerpV(V(2.25, 2.05, 4.4), V(2.0, 2.0, 3.15), ease(u)), subject: V(1.2, 1.62, -0.55), sx: 1 / 3, sy: 0.4, fov: 30, aperture: 1.6, focusOn: V(1.2, 1.6, -0.55), manYaw: 0.04, exposure: 1.1 }),
+  S4: (u) => ({ pos: lerpV(V(2.25, 2.05, 4.4), V(2.0, 2.0, 3.15), ease(u)), subject: V(1.2, 1.62, -0.55), sx: 1 / 3, sy: 0.4, fov: 30, aperture: 1.6, focusOn: V(1.2, 1.6, -0.55), manYaw: 0.04, exposure: 0.78 }),
   // insert: the two hands side by side on the hood
   S5: (u) => { const nt = hoodWorld(hoodNote); return { pos: lerpV(nt.clone().add(V(-0.6, 0.52, -0.05)), nt.clone().add(V(-0.52, 0.45, 0.06)), ease(u)), subject: nt, sx: 2 / 3, sy: 0.55, fov: 28, aperture: 6, focusOn: nt.clone().add(V(0, 0, -0.15)), manYaw: 0.04, exposure: 1.2 }; },
   // high crane: tiny figure, endless road
@@ -876,7 +877,7 @@ window.renderFrame = (t) => {
 
   man.rotation.y = sh.manYaw;
   wiperNote.visible = ['S1', 'S2', 'S3'].includes(s.id);
-  hoodProps.visible = !wiperNote.visible;
+  hoodProps.visible = s.id === 'S5' || s.id === 'S6';
   const glow = 0.75 + 0.25 * Math.sin(t * 2.1) * Math.sin(t * 0.7 + 1.0);
   ember.material.color.setRGB(9 * glow, 2.2 * glow, 0.4 * glow);
   emberLight.intensity = 0.06 * glow;
