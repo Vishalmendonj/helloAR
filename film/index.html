@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Mile 40</title>
+<style>
+  @font-face { font-family: 'Homemade Apple'; src: url('./node_modules/@fontsource/homemade-apple/files/homemade-apple-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Special Elite'; src: url('./node_modules/@fontsource/special-elite/files/special-elite-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Courier Prime'; src: url('./node_modules/@fontsource/courier-prime/files/courier-prime-latin-400-normal.woff2') format('woff2'); }
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  #stage { position: relative; width: 1920px; height: 1080px; background: #000; }
+  #gl { position: absolute; left: 0; top: 138px; width: 1920px; height: 804px; display: block; }
+  #thirds { position: absolute; left: 0; top: 138px; width: 1920px; height: 804px; display: none; pointer-events: none; }
+  #thirds.on { display: block; }
+  #tag { position: absolute; left: 96px; top: 58px; font: 18px 'Courier Prime', monospace; letter-spacing: 0.42em; color: rgba(205, 214, 224, 0.55); }
+  #cap { position: absolute; left: 96px; top: 962px; width: 1700px; font: 31px 'Special Elite', monospace; color: #dfe4ea; letter-spacing: 0.04em; white-space: pre; }
+  #cap .big { font-size: 40px; letter-spacing: 0.22em; display: block; margin-bottom: 6px; }
+  #cap .small { font-size: 24px; letter-spacing: 0.16em; color: #aeb8c3; }
+  #card { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: flex; align-items: center; justify-content: center;
+          font: 46px 'Special Elite', monospace; color: #e4e7ea; letter-spacing: 0.06em; opacity: 0; white-space: pre; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./node_modules/three/build/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" width="1920" height="804"></canvas>
+  <svg id="thirds" viewBox="0 0 1920 804">
+    <g stroke="rgba(255,80,80,0.8)" stroke-width="2">
+      <line x1="640" y1="0" x2="640" y2="804"/><line x1="1280" y1="0" x2="1280" y2="804"/>
+      <line x1="0" y1="268" x2="1920" y2="268"/><line x1="0" y1="536" x2="1920" y2="536"/>
+    </g>
+  </svg>
+  <div id="tag">DRAMATIZATION</div>
+  <div id="cap"></div>
+  <div id="card"></div>
+</div>
+<script type="module" src="./src/film.js"></script>
+</body>
+</html>
