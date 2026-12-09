@@ -47,9 +47,17 @@ await Promise.all(Array.from({ length: workers }, async () => {
   await page.waitForFunction(() => window.filmReady === true, null, { timeout: 300000 });
   while (next < jobs.length) {
     const j = jobs[next++];
-    await page.evaluate(t => window.renderFrame(t), j.t);
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
-    await page.screenshot({ path: path.join(out, j.name), type: 'png' });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await page.evaluate(t => window.renderFrame(t), j.t);
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
+        await page.screenshot({ path: path.join(out, j.name), type: 'png', timeout: 180000 });
+        break;
+      } catch (e) {
+        if (attempt >= 3) throw e;
+        console.log(`retry ${j.name} after: ${e.message.split('\n')[0]}`);
+      }
+    }
     done++;
     if (done % 10 === 0 || done === jobs.length) {
       const el = (Date.now() - t0) / 1000;
