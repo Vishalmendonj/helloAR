@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const W = 1920, H = 804;
 const params = new URLSearchParams(location.search);
@@ -671,6 +672,158 @@ const man = new THREE.Group();
 const MAN_POS = new THREE.Vector3(1.2, 0, -0.55);
 man.position.copy(MAN_POS);
 scene.add(man);
+
+// ---------- Sketchfab models (CC BY): see film/models/CREDITS.md ----------
+// The man's materials use KHR_materials_pbrSpecularGlossiness, which GLTFLoader no longer reads;
+// this plugin maps the diffuse texture and glossiness onto a standard material.
+class SpecGlossPlugin {
+  constructor(parser) { this.parser = parser; this.name = 'KHR_materials_pbrSpecularGlossiness'; }
+  getMaterialType(i) { return this.parser.json.materials[i].extensions?.[this.name] ? THREE.MeshStandardMaterial : null; }
+  extendMaterialParams(i, params) {
+    const ext = this.parser.json.materials[i].extensions?.[this.name];
+    if (!ext) return Promise.resolve();
+    params.color = new THREE.Color().fromArray(ext.diffuseFactor || [1, 1, 1]);
+    params.roughness = 1 - (ext.glossinessFactor ?? 0.5) * 0.6;
+    params.metalness = 0;
+    return ext.diffuseTexture ? this.parser.assignTexture(params, 'map', ext.diffuseTexture, THREE.SRGBColorSpace) : Promise.resolve();
+  }
+}
+const gltfLoader = new GLTFLoader();
+gltfLoader.register(p => new SpecGlossPlugin(p));
+const [carGltf, manGltf] = await Promise.all([gltfLoader.loadAsync('./models/car.glb'), gltfLoader.loadAsync('./models/man.glb')]);
+
+// fit a loaded scene into a frame: scale to `size` along `axis`, centred on x/z, standing on y = 0
+function fitModel(root, axis, size) {
+  const wrap = new THREE.Group(); wrap.add(root);
+  wrap.updateMatrixWorld(true);
+  let box = new THREE.Box3().setFromObject(root, true);
+  const k = size / box.getSize(new THREE.Vector3())[axis];
+  root.scale.multiplyScalar(k);
+  wrap.updateMatrixWorld(true);
+  box = new THREE.Box3().setFromObject(root, true);
+  const c = box.getCenter(new THREE.Vector3());
+  root.position.sub(new THREE.Vector3(c.x, box.min.y, c.z));
+  wrap.updateMatrixWorld(true);
+  return wrap;
+}
+
+// --- car: 1971 Oldsmobile Cutlass Supreme sedan, repainted pale blue ---
+const CAR_YAW = Number(params.get('caryaw') ?? Math.PI); // the model's nose points down -x; turn it to face +x (down the road)
+{
+  const root = carGltf.scene;
+  root.getObjectByName('ground')?.removeFromParent();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = true;
+    const m = o.material, n = m.name;
+    if (n === 'M_Paint') {
+      o.material = new THREE.MeshPhysicalMaterial({ color: new THREE.Color('#a9c9d9'), metalness: 0.15, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.28, normalMap: m.normalMap || null, envMapIntensity: 1.0 });
+    } else if (n === 'M_Glass') {
+      o.material = glass; o.receiveShadow = false;
+    } else if (n === 'M_Chrome') {
+      m.envMapIntensity = 1.4;
+    }
+  });
+  // orient so the longest horizontal axis is local x
+  const probe = new THREE.Box3().setFromObject(root, true).getSize(new THREE.Vector3());
+  const yawWrap = new THREE.Group(); yawWrap.add(root);
+  yawWrap.rotation.y = (probe.z > probe.x ? Math.PI / 2 : 0) + CAR_YAW;
+  const fitted = fitModel(yawWrap, 'x', 5.25);
+  fitted.name = 'skfbCar';
+  // hide the procedural stand-in, keep the paper props
+  for (const ch of car.children) if (ch !== wiperNote && ch !== hoodProps) ch.visible = false;
+  car.add(fitted);
+}
+car.updateMatrixWorld(true);
+const carMeshes = [];
+car.getObjectByName('skfbCar').traverse(o => { if (o.isMesh) carMeshes.push(o); });
+
+// re-seat the props on the new body
+function castDown(lx, lz, filter) {
+  const rc = new THREE.Raycaster(new THREE.Vector3(lx, 4, lz).applyMatrix4(car.matrixWorld), new THREE.Vector3(0, -1, 0));
+  return rc.intersectObjects(carMeshes, false).find(h => !filter || filter(h));
+}
+function seat(mesh, hit, yaw, lift = 0.003) {
+  const local = car.worldToLocal(hit.point.clone());
+  const nWorld = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+  const nLocal = nWorld.transformDirection(new THREE.Matrix4().copy(car.matrixWorld).invert()).normalize();
+  if (nLocal.y < 0) nLocal.negate();
+  mesh.position.copy(local).addScaledVector(nLocal, lift);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nLocal);
+  return nLocal;
+}
+{
+  // hood props: find the hood top (paint, roughly flat)
+  const isPaintFlat = h => h.object.material.name !== 'M_Glass' && h.object.material !== glass;
+  const h1 = castDown(1.8, -0.3, isPaintFlat), h2 = castDown(1.47, -0.33, isPaintFlat);
+  seat(letter, h1, 0); letter.rotateZ(Math.PI + 0.1);
+  seat(hoodNote, h2, 0, 0.005); hoodNote.rotateZ(Math.PI - 0.14);
+  // windshield: walk forward from the roof until the ray lands on glass, then sit low on it
+  let glassHits = [];
+  for (let x = -0.2; x < 2.0; x += 0.02) {
+    const h = castDown(x, -0.36);
+    if (h && h.object.material === glass) glassHits.push([x, h]);
+  }
+  const [gx] = glassHits[glassHits.length - 1]; // lowest, front-most glass point = windshield base
+  const target = glassHits.reduce((best, cur) => Math.abs(cur[0] - (gx - 0.16)) < Math.abs(best[0] - (gx - 0.16)) ? cur : best);
+  const n = seat(wiperNote, target[1], 0, 0.006);
+  // orient: note's "up" runs up the glass toward the roof (-x)
+  const upSlope = new THREE.Vector3(-1, 0, 0).addScaledVector(n, n.x).normalize();
+  const xAxis = new THREE.Vector3().crossVectors(upSlope, n).normalize();
+  wiperNote.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, upSlope, n));
+  wiperNote.rotateZ(0.06);
+  // a wiper blade lying across the bottom of the note
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.014, 0.016), blackTrim);
+  blade.position.copy(wiperNote.position).addScaledVector(upSlope, -0.056).addScaledVector(n, 0.01);
+  blade.quaternion.copy(wiperNote.quaternion); blade.rotateZ(-0.06);
+  blade.castShadow = true; car.add(blade);
+  car.userData.wiperBlade = blade;
+}
+
+// --- the man: rigged figure in a long coat and cap ---
+{
+  const root = manGltf.scene;
+  root.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+      const m = o.material; m.transparent = false; m.alphaTest = 0.5; m.depthWrite = true;
+    }
+  });
+  root.updateMatrixWorld(true);
+  const bone = (part) => { let b = null; root.traverse(o => { if (o.isBone && o.name.includes(part) && !b) b = o; }); return b; };
+  // aim a bone so the direction to its child bone points along `dir` (model space; model faces +z)
+  const aim = (b, child, dir) => {
+    root.updateMatrixWorld(true);
+    const p0 = b.getWorldPosition(new THREE.Vector3()), p1 = child.getWorldPosition(new THREE.Vector3());
+    const q = new THREE.Quaternion().setFromUnitVectors(p1.sub(p0).normalize(), dir.clone().normalize());
+    const wq = b.getWorldQuaternion(new THREE.Quaternion());
+    const pq = b.parent.getWorldQuaternion(new THREE.Quaternion());
+    b.quaternion.copy(pq.invert().multiply(q).multiply(wq));
+    root.updateMatrixWorld(true);
+  };
+  for (const [side, s] of [['Left', 1], ['Right', -1]]) {
+    const arm = bone(`${side}Arm_`), fore = bone(`${side}ForeArm_`), hand = bone(`${side}Hand_`);
+    // mixamo "Left" is the character's left, which sits at +x when facing +z
+    const sx = (arm.getWorldPosition(new THREE.Vector3()).x > 0) ? 1 : -1;
+    aim(arm, fore, new THREE.Vector3(sx * 0.2, -1, 0.06));
+    aim(fore, hand, new THREE.Vector3(-sx * 0.12, -1, 0.42)); // hands drift forward into the coat pockets
+  }
+  const head = bone('Head_');
+  const yawWrap = new THREE.Group(); yawWrap.add(root);
+  yawWrap.rotation.y = Math.PI; // face -z like the rest of the scene expects
+  const fitted = fitModel(yawWrap, 'y', 1.8);
+  fitted.name = 'skfbMan';
+  for (const ch of man.children) if (!['ember', 'emberLight'].includes(ch.name) && !(ch.geometry?.type === 'CylinderGeometry' && ch.geometry.parameters.radiusTop < 0.01)) ch.visible = false;
+  man.add(fitted);
+  man.updateMatrixWorld(true);
+  // cigarette at the mouth: just below and in front of the head bone
+  const hp = man.worldToLocal(head.getWorldPosition(new THREE.Vector3()));
+  const mouth = hp.clone().add(new THREE.Vector3(0.01, -0.035, -0.11));
+  const cigMesh = man.children.find(ch => ch.geometry?.type === 'CylinderGeometry' && ch.geometry.parameters.radiusTop < 0.01);
+  if (cigMesh) { cigMesh.position.copy(mouth).add(new THREE.Vector3(0, -0.004, -0.03)); cigMesh.visible = true; }
+  man.getObjectByName('ember').position.copy(mouth).add(new THREE.Vector3(0, -0.01, -0.066));
+  man.getObjectByName('emberLight').position.copy(man.getObjectByName('ember').position);
+}
 
 // ---------- post processing ----------
 const sceneRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
